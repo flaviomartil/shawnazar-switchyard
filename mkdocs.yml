@@ -44,7 +44,9 @@ nav:
   - Home: index.md
   - Design: design.md
   - API reference: api.md
+  - API stability: api-stability.md
   - Integrations: integrations.md
+  - Threat model: threat-model.md
   - Terms of use: terms.md
   - Roadmap: roadmap.md
   - Decisions:
@@ -54,3 +56,7 @@ nav:
       - "0004 Held runs for external schedulers": adr/0004-held-runs-external-scheduler.md
       - "0005 Sandbox required by default": adr/0005-sandbox-required-by-default.md
       - "0006 Jobs run in the run's namespace": adr/0006-jobs-run-in-the-run-namespace.md
+      - "0007 One login per owner and CLI": adr/0007-one-login-per-owner-and-cli.md
+      - "0008 Job pod shape and credential separation": adr/0008-job-pod-shape-and-credential-separation.md
+      - "0009 API group": adr/0009-api-group.md
+      - "0010 Kind names": adr/0010-kind-names.md

@@ -1,11 +1,12 @@
 # Contributing to switchyard
 
-Thanks for your interest. switchyard is in the design phase, so the most useful contributions right now are comments on the [design](docs/design.md), the [API sketch](docs/api.md) and the [open questions](docs/design.md#open-questions).
+Thanks for your interest. switchyard is pre-alpha: the operator skeleton exists and v0.1 is in progress. Useful contributions right now are issues labeled `good first issue`, and comments on the [design](docs/design.md), the [API sketch](docs/api.md) and the [open questions](docs/design.md#open-questions).
 
 ## Ground rules
 
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - Report security problems privately, see [SECURITY.md](SECURITY.md).
+- Never paste credentials or raw CLI output into issues, pull requests or Discussions: no tokens, API keys, `auth.json` or other login files, kubeconfigs, Secret contents, or unredacted logs and CLI streams. CLI output can contain tokens, email addresses, account IDs and home directory paths. Redact them first (for example `REDACTED`). If you pasted something by mistake, delete it and rotate the credential, see [SECURITY.md](SECURITY.md#if-a-secret-leaks).
 - Read [docs/terms.md](docs/terms.md). Contributions that help share or pool accounts across people, or that turn switchyard into a model proxy, will not be accepted.
 - Never paste tokens, kubeconfigs or unredacted CLI output into issues, pull requests or Discussions. See [Do not paste credentials or raw output](#do-not-paste-credentials-or-raw-output).
 
@@ -42,9 +43,17 @@ Changes to the API, security model or project contract need an Architecture Deci
 
 - Plain, concise English. No em dashes.
 - Pin every version. GitHub Actions use full commit SHAs with a version comment.
-- API examples use the placeholder group `switchyard.example`.
+- Workflows use GitHub-hosted runners only (`ubuntu-*`, `macos-*`, `windows-*`). Self-hosted runners are refused by CI because fork PRs run untrusted code.
+- The API group is `switchyard.shawnazar.me`; examples use it, with placeholder names and hosts such as `example.com`.
 
 ## Development setup
+
+Install the pre-commit hooks once. They mirror CI: em dash check, gitleaks, actionlint, YAML and JSON checks, whitespace fixes.
+
+```sh
+pip install pre-commit==4.7.0
+pre-commit install
+```
 
 Docs:
 
@@ -56,4 +65,12 @@ mkdocs serve        # or: mkdocs build --strict
 
 To change a docs dependency, edit `docs/requirements.in`, then regenerate the hashed lock file with Python 3.13: `cd docs && pip-compile --generate-hashes --strip-extras --allow-unsafe -o requirements.txt requirements.in`.
 
-Go development setup (kubebuilder, envtest, kind, Chainsaw) will be documented once code exists.
+Go (the version in `go.mod`, plus `make`):
+
+```sh
+make test             # unit tests and envtest, including CRD validation tests
+make lint             # golangci-lint with kube-api-linter and logcheck
+make manifests generate   # regenerate CRDs, RBAC and deepcopy; commit the result
+```
+
+`make` downloads pinned tool versions into `./bin`. Change API types in `api/v1alpha1/`, run `make manifests generate`, and add a validation test for any new rule.

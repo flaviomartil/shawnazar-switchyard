@@ -6,12 +6,29 @@ body:
     attributes:
       value: |
         Security problems: do not file here. Use [private reporting](https://github.com/shawnazar/switchyard/security/advisories/new).
-        Paste only redacted logs and output. Never paste tokens, kubeconfigs, auth files, Secret contents or unredacted CLI output into issues, pull requests or Discussions. See [Do not paste credentials or raw output](https://github.com/shawnazar/switchyard/blob/main/CONTRIBUTING.md#do-not-paste-credentials-or-raw-output).
+        Paste only redacted logs and output. Never paste tokens, API keys, kubeconfigs, auth files, Secret contents or unredacted CLI output into issues, pull requests or Discussions. Redact first: CLI output can contain tokens, email addresses, account IDs and home paths. See [Do not paste credentials or raw output](https://github.com/shawnazar/switchyard/blob/main/CONTRIBUTING.md#do-not-paste-credentials-or-raw-output).
   - type: textarea
     id: what
     attributes:
       label: What happened
       description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Where the problem or change is. Used to label the issue.
+      options:
+        - API and CRDs
+        - Controller
+        - Job pods
+        - Entrypoint and quota detection
+        - Helm chart
+        - Release and images
+        - Observability
+        - Docs
+        - Not sure
     validations:
       required: true
   - type: textarea
@@ -24,9 +41,15 @@ body:
   - type: textarea
     id: status
     attributes:
-      label: CLIRun status and events
-      description: Redacted output of `kubectl get clirun <name> -o yaml` (status section) and `kubectl describe clirun <name>`. Remove tokens, kubeconfig data and any other credentials before pasting.
+      label: AgentTask status and events
+      description: Redacted output of `kubectl get agenttask <name> -o yaml` (status section) and `kubectl describe agenttask <name>`. Remove tokens, kubeconfig data and any other credentials before pasting.
       render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (redacted)
+      description: Relevant controller or job logs. Replace tokens, emails, account IDs and home paths with REDACTED before pasting.
+      render: text
   - type: input
     id: version
     attributes:
@@ -38,3 +61,10 @@ body:
     attributes:
       label: Kubernetes version, distribution and sandbox runtime
       placeholder: e.g. k3s v1.34, gVisor
+  - type: checkboxes
+    id: redacted
+    attributes:
+      label: Redaction
+      options:
+        - label: I removed tokens, keys, emails, account IDs and other personal data from everything above.
+          required: true
