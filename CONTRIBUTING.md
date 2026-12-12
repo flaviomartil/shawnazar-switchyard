@@ -33,6 +33,7 @@ Changes to the API, security model or project contract need an Architecture Deci
 
 - Plain, concise English. No em dashes.
 - Pin every version. GitHub Actions use full commit SHAs with a version comment.
+- Workflows use GitHub-hosted runners only (`ubuntu-*`, `macos-*`, `windows-*`). Self-hosted runners are refused by CI because fork PRs run untrusted code.
 - The API group is `switchyard.shawnazar.me`; examples use it, with placeholder names and hosts such as `example.com`.
 
 ## Development setup
