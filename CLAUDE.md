@@ -17,6 +17,7 @@ Kubernetes operator and Helm chart that runs official AI coding CLIs as hardened
 - One issue, one branch, one PR. Branches `feat/…`, `fix/…`, `docs/…`, `chore/…`.
 - Design changes need an ADR in `docs/adr/` (next number, status Proposed until merged).
 - Update docs in the same PR as the behavior change.
+- Workflows run only on GitHub-hosted runners (`ubuntu-*`, `macos-*`, `windows-*`), never self-hosted: this repo is public and fork PRs run untrusted code. `hack/check-runners.sh` enforces it in CI.
 - Pin every version. GitHub Actions pinned to full commit SHAs with a `# vX.Y.Z` comment. Images by digest.
 - No em dashes in any file. Plain, concise English.
 - API group `switchyard.shawnazar.me` (ADR 0009). Project labels, annotations and finalizers use the same prefix.
