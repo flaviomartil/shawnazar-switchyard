@@ -5,13 +5,13 @@
 
 Kubernetes operator that runs official AI coding CLIs as jobs on your own subscriptions, routes each task to a CLI with quota left, and falls back when one hits its limit.
 
-> **Status: pre-alpha, design phase.** There is no code yet. This repository holds the design, the API sketch and the project governance. Feedback on the design is welcome in [Discussions](https://github.com/shawnazar/switchyard/discussions).
+> **Status: pre-alpha.** The operator skeleton and the `v1alpha1` API types exist; nothing runs jobs yet. v0.1 (pinned Claude Code runs) is in progress, see the [roadmap](docs/roadmap.md). Feedback on the design is welcome in [Discussions](https://github.com/shawnazar/switchyard/discussions).
 
 Documentation: <https://shawnazar.github.io/switchyard>
 
 ## What it does
 
-switchyard is an operator and Helm chart. You describe a coding task as a `AgentTask` resource: a prompt, a Git commit to work on, and either a route or an explicit CLI. switchyard then:
+switchyard is an operator and Helm chart. You describe a coding task as an `AgentTask` resource: a prompt, a Git commit to work on, and either a route or an explicit CLI. switchyard then:
 
 1. Picks a CLI and a login that has quota left (Claude Code, OpenAI Codex CLI, GitHub Copilot CLI; Gemini CLI pending terms review).
 2. Runs that CLI, unmodified, as a hardened Kubernetes Job under a sandboxed runtime (gVisor by default, Kata or another RuntimeClass also works) with your login injected as an environment variable. Running without a sandbox takes an explicit opt-out.
