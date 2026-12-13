@@ -51,6 +51,10 @@ The controller never reads Secrets. Only the job pod receives a login, through a
 
 If you already run your own queue, set `held: true` on a run and switchyard waits until your scheduler releases it. `AgentAccount` status exposes cooldowns and active runs so the scheduler can decide. See [ADR 0004](docs/adr/0004-held-runs-external-scheduler.md).
 
+## Try it
+
+`make quickstart` runs switchyard on kind with a fake CLI: no subscription, about five minutes. See the [quickstart](docs/quickstart.md); [install](docs/install.md) covers real clusters.
+
 ## Responsible use
 
 - **Bring your own access.** You use your own subscriptions or API keys and must follow each provider's terms. Read them before you automate anything: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [Anthropic consumer terms](https://www.anthropic.com/legal/consumer-terms), [OpenAI Codex auth](https://learn.chatgpt.com/docs/auth), [Gemini CLI terms and privacy](https://geminicli.com/docs/resources/tos-privacy/), [GitHub Copilot CLI authentication](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli).
@@ -64,6 +68,10 @@ More detail in [docs/terms.md](docs/terms.md).
 ## Support
 
 switchyard is a side project maintained on a best-effort basis. There is no promised response time for issues, questions or pull requests, except security reports (see [SECURITY.md](SECURITY.md)). Releases ship when they are ready. Questions go to [Discussions](https://github.com/shawnazar/switchyard/discussions). See [GOVERNANCE.md](GOVERNANCE.md#expectations).
+
+## Who maintains it
+
+switchyard is built and maintained by [Shawn Azar](https://shawnazar.me). For paid work, such as help running switchyard, custom integrations or other engineering, reach out through [High Country Codes](https://highcountry.codes), Shawn's consultancy. Questions about the project itself belong in [Discussions](https://github.com/shawnazar/switchyard/discussions) or issues.
 
 ## Contributing
 

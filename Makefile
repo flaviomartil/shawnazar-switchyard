@@ -1,5 +1,13 @@
 # Image URL to use all building/pushing image targets
 IMG ?= controller:latest
+# Image for the fake CLI used in tests.
+FAKECLI_IMG ?= switchyard-fakecli:latest
+# Image carrying the CLI entrypoint binary.
+ENTRYPOINT_IMG ?= switchyard-entrypoint:latest
+# Image for the clone init container.
+CLONE_IMG ?= switchyard-clone:latest
+# Image for the uploader sidecar.
+UPLOADER_IMG ?= switchyard-uploader:latest
 # YEAR defines the year value used for substituting the YEAR placeholder in the boilerplate header.
 YEAR ?= $(shell date +%Y)
 
@@ -46,6 +54,7 @@ help: ## Display this help.
 .PHONY: manifests
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	"$(CONTROLLER_GEN)" rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	hack/sync-chart.sh
 
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
@@ -63,7 +72,17 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet setup-envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out
 
-# End-to-end tests (Chainsaw on kind) arrive with the quickstart, see issue #38.
+.PHONY: quickstart
+quickstart: ## Run switchyard on kind with the fake CLI (docs/quickstart.md).
+	hack/quickstart.sh up
+
+.PHONY: quickstart-down
+quickstart-down: ## Delete the quickstart cluster and registry.
+	hack/quickstart.sh down
+
+.PHONY: e2e
+e2e: chainsaw ## Run the Chainsaw e2e test against the quickstart cluster (run make quickstart first).
+	"$(CHAINSAW)" test --kube-context kind-$${CLUSTER:-switchyard-quickstart} test/e2e
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter
@@ -107,6 +126,22 @@ docker-push: ## Push docker image with the manager.
 # - be able to push the image to your registry (i.e. if you do not set a valid value via IMG=<myregistry/image:<tag>> then the export will fail)
 # To adequately provide solutions that are compatible with multiple platforms, you should consider using this option.
 PLATFORMS ?= linux/arm64,linux/amd64,linux/s390x,linux/ppc64le
+.PHONY: docker-build-entrypoint
+docker-build-entrypoint: ## Build the image that carries the CLI entrypoint binary.
+	$(CONTAINER_TOOL) build --target entrypoint -t ${ENTRYPOINT_IMG} .
+
+.PHONY: docker-build-uploader
+docker-build-uploader: ## Build the uploader sidecar image.
+	$(CONTAINER_TOOL) build --target uploader -t ${UPLOADER_IMG} .
+
+.PHONY: docker-build-clone
+docker-build-clone: ## Build the clone init container image.
+	$(CONTAINER_TOOL) build --target clone -t ${CLONE_IMG} .
+
+.PHONY: docker-build-fakecli
+docker-build-fakecli: ## Build the fake CLI test image.
+	$(CONTAINER_TOOL) build --target fakecli -t ${FAKECLI_IMG} .
+
 .PHONY: docker-buildx
 docker-buildx: ## Build and push docker image for the manager for cross-platform support
 	# copy existing Dockerfile and insert --platform=${BUILDPLATFORM} into Dockerfile.cross, and preserve the original Dockerfile
@@ -162,6 +197,9 @@ KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
+HELM_DOCS ?= $(LOCALBIN)/helm-docs
+GOVULNCHECK ?= $(LOCALBIN)/govulncheck
+CHAINSAW ?= $(LOCALBIN)/chainsaw
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
@@ -178,6 +216,28 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
 GOLANGCI_LINT_VERSION ?= v2.16.0
+HELM_DOCS_VERSION ?= v1.15.1
+GOVULNCHECK_VERSION ?= v1.11.0
+CHAINSAW_VERSION ?= v0.2.15
+
+.PHONY: chainsaw
+chainsaw: $(CHAINSAW) ## Download chainsaw locally if necessary.
+$(CHAINSAW): $(LOCALBIN)
+	$(call go-install-tool,$(CHAINSAW),github.com/kyverno/chainsaw,$(CHAINSAW_VERSION))
+
+.PHONY: vulncheck
+vulncheck: $(GOVULNCHECK) ## Report known vulnerabilities in reachable code.
+	"$(GOVULNCHECK)" ./...
+
+$(GOVULNCHECK): $(LOCALBIN)
+	$(call go-install-tool,$(GOVULNCHECK),golang.org/x/vuln/cmd/govulncheck,$(GOVULNCHECK_VERSION))
+
+.PHONY: helm-docs
+helm-docs: $(HELM_DOCS) ## Regenerate the chart README from values.yaml.
+	"$(HELM_DOCS)" --chart-search-root charts --template-files README.md.gotmpl
+
+$(HELM_DOCS): $(LOCALBIN)
+	$(call go-install-tool,$(HELM_DOCS),github.com/norwoodj/helm-docs/cmd/helm-docs,$(HELM_DOCS_VERSION))
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)

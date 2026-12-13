@@ -64,10 +64,13 @@ type AgentTaskSpec struct {
 	// +optional
 	Held *bool `json:"held,omitempty"`
 
-	// prompt is the task, inline. Exactly one of prompt or promptFrom is required.
+	// prompt is the task, inline, at most 64 KiB. It reaches the CLI container as an
+	// environment variable, and Linux limits one variable to 128 KiB. Use
+	// promptFrom.configMapKeyRef for longer prompts. Exactly one of prompt or
+	// promptFrom is required.
 	// +optional
 	// +kubebuilder:validation:MinLength=1
-	// +kubebuilder:validation:MaxLength=262144
+	// +kubebuilder:validation:MaxLength=65536
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="prompt is immutable"
 	Prompt string `json:"prompt,omitempty"`
 
@@ -169,6 +172,16 @@ type RunSettings struct {
 	// +kubebuilder:validation:XValidation:rule="self.matches('^[0-9]+(\\\\.[0-9]{1,2})?$')",message="maxBudgetUSD must be a decimal such as 5 or 2.50"
 	MaxBudgetUSD string `json:"maxBudgetUSD,omitempty"`
 
+	// permissionMode is how the CLI treats tool calls that would ask for approval,
+	// since no one is there to answer. BypassPermissions (the default) runs every
+	// call: the task is contained by its single-use, sandboxed pod, which holds only
+	// its own workspace and login. AcceptEdits allows file edits and denies other
+	// calls that would ask. DontAsk denies every call that would ask, so the task can
+	// do only what the CLI allows by default plus allowedTools.
+	// +optional
+	// +kubebuilder:validation:Enum=BypassPermissions;AcceptEdits;DontAsk
+	PermissionMode PermissionMode `json:"permissionMode,omitempty"`
+
 	// retries is how many times an ordinary failure is retried. Quota and setup failures never retry.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
@@ -269,6 +282,16 @@ const (
 	RunPhaseFailed    RunPhase = "Failed"
 )
 
+// PermissionMode is how the CLI treats tool calls that would ask for approval.
+type PermissionMode string
+
+// Permission modes.
+const (
+	PermissionModeBypassPermissions PermissionMode = "BypassPermissions"
+	PermissionModeAcceptEdits       PermissionMode = "AcceptEdits"
+	PermissionModeDontAsk           PermissionMode = "DontAsk"
+)
+
 // RunResult is how the last attempt ended.
 // +kubebuilder:validation:Enum=Succeeded;QuotaExhausted;Failed;Timeout;LoginSecretMissing;CommitMismatch;PatchTooLarge
 type RunResult string
@@ -322,6 +345,12 @@ type AgentTaskStatus struct {
 	// +kubebuilder:validation:MaxLength=253
 	JobName string `json:"jobName,omitempty"`
 
+	// attempts records each try, oldest first. The last one is current while it has no result.
+	// +optional
+	// +listType=atomic
+	// +kubebuilder:validation:MaxItems=4
+	Attempts []Attempt `json:"attempts,omitempty"`
+
 	// startTime is when the first attempt started.
 	// +optional
 	StartTime *metav1.Time `json:"startTime,omitempty"`
@@ -341,6 +370,45 @@ type AgentTaskStatus struct {
 	// usage is as the CLI reported it.
 	// +optional
 	Usage Usage `json:"usage,omitzero"`
+}
+
+// Attempt is one try of a task: one slot, one Job.
+type Attempt struct {
+	// number counts attempts from 0. It is part of the Job name and the artifact prefix.
+	// +required
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=3
+	Number *int32 `json:"number,omitempty"`
+
+	// account is the AgentAccount the attempt used.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	Account string `json:"account,omitempty"`
+
+	// jobName is the attempt's Job.
+	// +required
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	JobName string `json:"jobName,omitempty"`
+
+	// result is how the attempt ended. Empty while it runs.
+	// +optional
+	Result RunResult `json:"result,omitempty"`
+
+	// message explains the result.
+	// +optional
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	Message string `json:"message,omitempty"`
+
+	// startTime is when the attempt's Job was created.
+	// +optional
+	StartTime *metav1.Time `json:"startTime,omitempty"`
+
+	// completionTime is when the attempt's result was recorded.
+	// +optional
+	CompletionTime *metav1.Time `json:"completionTime,omitempty"`
 }
 
 // Artifacts are S3 URIs.

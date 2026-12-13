@@ -26,6 +26,7 @@ Status: design. It describes the intended design in the [ADRs](adr/0001-job-runn
 - A run may use a login only if its namespace matches the login's `allowedNamespaces` and its image matches `allowedImages` ([ADR 0006](adr/0006-jobs-run-in-the-run-namespace.md)). This applies to pinned runs too, so naming someone else's `AgentAccount` fails with `AccountNotAllowed`.
 - Tenants cannot create or change `AgentAccount`s: they live in the operator namespace. A person has at most one login per CLI ([ADR 0007](adr/0007-one-login-per-owner-and-cli.md)).
 - **Residual risk:** anyone who can create pods or read Secrets in a namespace that holds a login can reach that login without switchyard. Keep a person's logins only in namespaces that person controls, and grant nobody `get` on Secrets there.
+- **Secrets named by a task:** an AgentTask can reference Secrets for its prompt, Git and S3 credentials. Only names listed in the Namespace annotation `switchyard.shawnazar.me/allowed-secrets` are admitted, so creating AgentTasks does not grant reach to other Secrets ([ADR 0012](adr/0012-task-secret-allowlist.md)). Never list a login Secret there.
 
 ## What a malicious repository or prompt can reach
 
@@ -46,6 +47,15 @@ It **cannot**, by design ([ADR 0008](adr/0008-job-pod-shape-and-credential-separ
 - talk to the Kubernetes API with a credential: no ServiceAccount token is mounted.
 
 **Mitigations for the remaining reach:** a sandbox runtime between the pod and the node kernel ([ADR 0005](adr/0005-sandbox-required-by-default.md)), restricted pod security, a read-only root filesystem, default-deny egress with an allowlist, and treating every artifact as untrusted input to whatever consumes it next.
+
+## Keeping tokens out of status, Events and logs
+
+The controller never holds a login, but text from a job pod reaches it: the CLI container's report quotes the CLI's own errors, and a misbehaving tool or a prompt injection can make the CLI print a token. `internal/redact` replaces credential-shaped strings (provider and Git host tokens, AWS key ids, JWTs, `Authorization` values, `key=value` secrets, URL credentials, and long opaque strings other than hex) with `[REDACTED]`:
+
+- in each container, before a report or upload error is written to the termination message or the pod log;
+- in the controller, again, before a message reaches the task's status, conditions, Events or logs, since a container can ignore the contract. A quota meter whose kind looks like a credential becomes `unknown`.
+
+Tests run a fake CLI that prints a token in its error, and feed the controller a report that bypasses the container's redaction; neither token appears in status, Events, account state or controller logs. The CLI's own output (`stream.jsonl`, `result.json`, the patch) is the task's artifact and is not redacted: it goes only to the task's bucket. Traces arrive in v0.3 and will carry only switchyard's own attributes.
 
 ## What a stolen login allows
 

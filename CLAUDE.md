@@ -1,6 +1,6 @@
 # switchyard
 
-Kubernetes operator and Helm chart that runs official AI coding CLIs as hardened Jobs on the user's own logins, routes each task to a CLI with quota left, and falls back on usage limits. Pre-alpha: kubebuilder skeleton and v1alpha1 types (`AgentTask`, `AgentAccount`) exist; reconcilers are empty.
+Kubernetes operator and Helm chart that runs official AI coding CLIs as hardened Jobs on the user's own logins, routes each task to a CLI with quota left, and falls back on usage limits. Pre-alpha, working toward v0.1: Claude Code in pinned mode, with the task and account reconcilers, Job builder, runner images, admission policies and Helm chart in place.
 
 ## Contract (do not break)
 
@@ -26,11 +26,12 @@ Kubernetes operator and Helm chart that runs official AI coding CLIs as hardened
 
 - Docs: `mkdocs build --strict` (see `.github/workflows/docs.yml` for pinned versions).
 - Go: `make test` (envtest, includes CRD validation tests), `make lint` (golangci-lint with kube-api-linter and logcheck), and `make manifests generate` must leave no diff.
-- Chainsaw e2e on kind arrives with #38. kind has no sandbox runtime, so e2e sets `sandbox.required: false`.
+- E2e: `make quickstart` (kind, local registry, fake CLI, SeaweedFS) then `make e2e` (Chainsaw, `test/e2e`). kind has no sandbox runtime, so it sets `sandbox.required: false`. CI runs the same in the e2e workflow. Real logins never run in CI.
 - API types live in `api/v1alpha1/`; they are authoritative over `docs/api.md`. Validation is CEL in kubebuilder markers, tested in `internal/controller/validation_test.go`.
 
 ## Where things live
 
 - `docs/design.md`: architecture, routing, Leases, Jobs, security.
 - `docs/api.md`: CRD sketch. `docs/integrations.md`: sandbox, OTel, MLflow, Argo, policy, secrets, S3.
-- `docs/adr/`: decisions. `docs/roadmap.md`: milestones.
+- `docs/adr/`: decisions. `docs/roadmap.md`: milestones. `docs/install.md`: the chart.
+- `charts/switchyard`: Helm chart. Its CRD and policy templates are generated from `config/` by `hack/sync-chart.sh` (run by `make manifests`); its README by `make helm-docs`. CI runs `ct lint` and `ct install` on kind.

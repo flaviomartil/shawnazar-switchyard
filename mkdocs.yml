@@ -43,10 +43,13 @@ validation:
 nav:
   - Home: index.md
   - Design: design.md
-  - "Comparison: runner vs proxy": comparison.md
+  - Quickstart: quickstart.md
+  - Install: install.md
   - API reference: api.md
   - API stability: api-stability.md
+  - Releasing: releasing.md
   - Integrations: integrations.md
+  - CLI images: cli-images.md
   - Threat model: threat-model.md
   - Terms of use: terms.md
   - Roadmap: roadmap.md
@@ -61,3 +64,5 @@ nav:
       - "0008 Job pod shape and credential separation": adr/0008-job-pod-shape-and-credential-separation.md
       - "0009 API group": adr/0009-api-group.md
       - "0010 Kind names": adr/0010-kind-names.md
+      - "0011 Release pipeline": adr/0011-release-pipeline.md
+      - "0012 Task Secret allowlist": adr/0012-task-secret-allowlist.md

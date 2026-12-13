@@ -56,12 +56,14 @@ Full field sketch with YAML in the [API reference](api.md). Summary:
 
 | Condition | Meaning | Reasons when false |
 |---|---|---|
-| Admitted | Spec passed validation, the namespace may use the route and the login, and a sandbox runtime is set (unless opted out) | `RouteNotAllowed`, `RouteNotFound`, `AccountNotAllowed`, `SandboxRequired` |
-| Scheduled | A login slot is held and the Job exists | `Held`, `NoLoginAvailable`, `CoolingDown` |
+| Admitted | Spec passed validation, the namespace may use the route and the login, and a sandbox runtime is set (unless opted out) | `RouteNotAllowed`, `RouteNotFound`, `AccountNotFound`, `AccountNotAllowed`, `SandboxRequired`, `RuntimeClassNotAllowed`, `ImageNotPinned`, `UnsupportedCLI` |
+| Scheduled | A login slot is held and the Job exists | `Held`, `NoLoginAvailable`, `CoolingDown`, `Retrying` |
 | Running | The Job's pod is running | |
 | Succeeded | The CLI exited 0 and artifacts were uploaded | `QuotaExhausted`, `Failed`, `Timeout`, `AttemptsExhausted` |
 
-`status.phase` summarizes these (Pending, Held, Running, Succeeded, Failed). `status.attempts[]` records each try: `cli`, `login`, `jobName`, `result`, `reason`. `status.observedGeneration` follows the usual convention.
+`status.phase` summarizes these (Pending, Held, Running, Succeeded, Failed). `status.attempts[]` records each try: `number`, `account`, `jobName`, `result`, `message` and times; the last one is current while it has no result. `status.observedGeneration` follows the usual convention.
+
+How an attempt's result is decided: the exit codes are authoritative, because the entrypoint sets them after the agent's processes are gone. Clone exit 3 is `CommitMismatch`. CLI exit 0 is `Succeeded`, 75 `QuotaExhausted`, 124 `Timeout`; any other exit is `Failed`, or `PatchTooLarge` when the report says so. A Job that hits its deadline with no CLI exit is `Timeout`. The CLI's termination report adds usage, meters and a message but cannot turn a failure into a success or a quota hit, since the agent ran in that container. Artifact URIs come from the uploader's report and are kept only if they are under the attempt's own prefix. A pod stuck on `CreateContainerConfigError` ends the attempt at once and deletes its Job: `LoginSecretMissing` when it is the CLI container. A recorded attempt whose Job was never created gets it created; a Job that existed and disappeared ends the attempt as `Failed`, so work never runs twice by surprise.
 
 ## Routing and fallback
 
@@ -80,9 +82,12 @@ Each login has `maxConcurrent` slots, each backed by a `coordination.k8s.io/v1` 
 
 - **Acquire** by `Create`. `AlreadyExists` means the slot is busy; try the next index.
 - **holderIdentity** is the AgentTask UID.
-- **Stale takeover**: if the holder run no longer exists or the lease has expired, `Update` with a `resourceVersion` precondition. A conflict means another reconcile won; move on.
+- **Stale takeover**: only when the holder task no longer exists, its name now belongs to a task with a different UID, or it has finished. Never by time alone: slot Leases have no duration. Takeover is an `Update` with a `resourceVersion` precondition; a conflict means another reconcile won, so move on.
+- **Reads** of Leases and holder tasks go to the API server, not the informer cache, so a stale cache cannot hand one task two slots or take a live task's slot.
+- **Labels**: slot Leases carry `switchyard.shawnazar.me/slot`; the account, task namespace and task name are annotations, because account names can exceed the label value limit.
 - **Ordering**: write `status.leaseName` before creating the Job, so a crash between the two leaves a record the next reconcile can resume or release.
-- **Release**: delete the Lease when the attempt ends.
+- **Release**: delete the Lease when the attempt ends, with UID and `resourceVersion` preconditions, and only if this task holds it.
+- `AgentAccount.status.activeRuns` counts held slots, updated whenever a slot Lease changes. RBAC for Leases is a Role in the operator namespace only.
 
 ## Jobs
 
@@ -91,6 +96,7 @@ Each login has `maxConcurrent` slots, each backed by a `coordination.k8s.io/v1` 
 - One timeout enforced twice: the entrypoint stops the CLI at `settings.timeoutSeconds`, and `activeDeadlineSeconds` is set slightly higher.
 - `podFailurePolicy` with `FailJob` on exit code 75, so a quota hit fails fast and is distinguishable from other failures.
 - `ttlSecondsAfterFinished` so finished Jobs do not pile up.
+- Job names longer than 63 characters are shortened with a hash of the task name, so they stay deterministic and fit the `job-name` pod label.
 - `settings.retries` defaults to 0 and covers ordinary failures only. `QuotaExhausted`, `LoginSecretMissing`, `CommitMismatch` and `PatchTooLarge` never retry inside switchyard ([ADR 0008](adr/0008-job-pod-shape-and-credential-separation.md)).
 - A **finalizer** on AgentTask deletes its Job and frees its Lease. Owner references cannot cross namespaces, so the Lease in the operator namespace needs explicit cleanup.
 
@@ -98,15 +104,23 @@ Each login has `maxConcurrent` slots, each backed by a `coordination.k8s.io/v1` 
 
 Each pod has three containers, each holding one credential ([ADR 0008](adr/0008-job-pod-shape-and-credential-separation.md)):
 
-- a clone init container with the optional Git credentials, which fails the run as `CommitMismatch` unless `HEAD` equals the requested SHA;
+- a clone init container with the optional Git credentials, which fails the run as `CommitMismatch` (exit code 3) unless `HEAD` equals the requested SHA. It runs the git CLI with a locked-down configuration: https only, no redirects, no hooks, no submodules, no system or global config, and no inherited environment. It fetches the exact commit shallowly, falling back to a full fetch when the server refuses a bare SHA. The token reaches git only as an HTTP header in per-process configuration, scoped to the repository's origin, so it is never written to `.git/config`, the remote URL or any file in the workspace. It is sent as HTTP Basic auth with the username `x-access-token`, which GitHub, GitLab and Gitea accept for tokens;
 - the CLI container with only the login token;
-- an upload container with only the S3 credentials, which waits for the CLI and uploads the artifacts.
+- an upload container with only the S3 credentials. It is a native sidecar (an init container with `restartPolicy: Always`): Kubernetes stops it only after the CLI container exits, and it uploads whatever is in the output directory within the termination grace period. Its exit code does not decide the pod's outcome, so a quota hit, crash or timeout still uploads the stream.
+
+Only two volumes are shared, each by one pair of containers: the workspace (clone to CLI) and the output directory (CLI to uploader, read-only for the uploader). Each container has its own `/tmp`, so files the clone container leaves behind never reach the CLI. The clone container must not leave credentials in the workspace's `.git`. The pod spec is covered by golden-file tests in `internal/job`, so any change to it shows up in review.
+
+The inline `prompt` is capped at 64 KiB because it reaches the CLI as an environment variable. Longer prompts use `promptFrom.configMapKeyRef`, which is mounted as a read-only file. ConfigMap volumes are allowed; Secret volumes are not.
 
 Artifacts go under `<prefix>/<namespace>/<run>-<uid>/<attempt>/`: `stream.jsonl`, `result.json` and a size-capped `patch.diff`. The runner never pushes to Git.
 
+The uploader treats the output directory as untrusted, because the agent controls the CLI container that wrote it. It uploads only those three file names and opens each without following symlinks, without blocking on a FIFO, and only if it is a regular file of at most 1 GiB. A symlink to its own `/proc/self/environ` would otherwise upload the bucket keys. It waits for SIGTERM, which Kubernetes sends to a native sidecar only after the CLI container has exited (also when the pod is deleted or hits its deadline), so the files are complete. It then uploads within the grace period and writes the S3 URIs, plus any per-file errors, to its termination message as JSON. A missing file is skipped. It exits 0 either way, since errors are in the report. Checksum trailers are sent only when required, because many S3-compatible stores reject them. CI runs it against SeaweedFS.
+
 ### Entrypoint
 
-A small entrypoint wraps each CLI. It maps per-CLI environment variables, captures the raw stream (for example Claude Code's `stream-json`), writes the final result file, and maps each CLI's usage-limit message to exit code 75 with the reset time written to the termination message. It also reports the CLI's quota meters, read by kind, and its usage figures. It does not change prompts or responses. For Claude Code it sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` and starts the CLI with `--setting-sources user`, so settings in the untrusted repository are not loaded. Patterns come from Kelos ([ADR 0002](adr/0002-build-new-borrow-from-kelos.md)).
+A small entrypoint wraps each CLI. It maps per-CLI environment variables, captures the raw stream (for example Claude Code's `stream-json`), writes the final result file, and maps each CLI's usage-limit message to exit code 75 with the reset time written to the termination message. It also reports the CLI's quota meters, read by kind, and its usage figures. It does not change prompts or responses. The contract between this container and the controller (exit code 75 for a usage limit, 124 for a timeout, artifact file names, and a JSON report in the termination message, at most 4096 bytes and never containing prompts, output or credentials) is shared with a fake CLI that tests use instead of a real one. For Claude Code it sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` and starts the CLI with `--setting-sources user`, so settings in the untrusted repository are not loaded.
+
+Detection is data, not code: each CLI has versioned rules (`internal/quota/rules/<cli>.yaml`) naming which events carry the result, usage and rate-limit reports, which statuses mean a limit was hit, and which error messages mean the same when no event was seen. Unknown events and fields are ignored, so a CLI update that adds output changes nothing. Each rule set is tested against fixtures of scrubbed CLI output with their expected outcomes; a CLI update that changes its output shows up as a failing test. A lint keeps token-shaped strings, emails, home paths and session or account ids out of fixtures, and `hack/scrub-fixture` replaces them in captured output. Patterns come from Kelos ([ADR 0002](adr/0002-build-new-borrow-from-kelos.md)). How to build a CLI image with the entrypoint, and exactly what it runs: [CLI images](cli-images.md).
 
 Codex subscription logins use an `auth.json` that needs periodic refresh. A separate CronJob refreshes it, so the controller still never reads the Secret.
 
@@ -120,19 +134,28 @@ See the [threat model](threat-model.md) for who is trusted with what and what an
 - `automountServiceAccountToken: false`.
 - Sandbox runtime required by default ([ADR 0005](adr/0005-sandbox-required-by-default.md)). `sandbox.runtimeClassName` defaults to `gvisor`; Kata or any RuntimeClass works, overridable per route or run. With `sandbox.required: true` (default) a run without one gets `Admitted=False, reason=SandboxRequired`. `sandbox.required: false` is an explicit opt-out for kind and similar clusters; those runs get an `Unsandboxed` warning condition and Event.
 - Credentials only through `env` with `secretKeyRef`, one credential per container. No Secret volumes.
-- No environment passthrough except `TRACEPARENT` and `OTEL_*`. Admission refuses variables that change the provider or billing, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_USE_*`.
+- No environment passthrough except `TRACEPARENT`, `OTEL_*` and the operator's proxy variables (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, set from the chart, never from a task). Admission refuses variables that change the provider or billing, such as `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_USE_*`.
 - Images pinned by digest, supplied per route or per run.
-- Default-deny NetworkPolicy with an egress allowlist per CLI (provider API hosts, the Git host, the S3 endpoint, DNS).
+- Default-deny NetworkPolicy with an egress allowlist per CLI (provider API hosts, the Git host, the S3 endpoint, DNS), or an HTTP CONNECT proxy that allows only those hosts ([Integrations](integrations.md#outbound-proxy)).
 
 ### Controller
 
 - No `get`, `list` or `watch` on Secrets ([ADR 0003](adr/0003-controller-never-reads-secrets.md)).
-- Roles over ClusterRoles where possible. No wildcards.
+- Roles over ClusterRoles where possible. No wildcards. AgentAccounts and Leases are reached through a Role in the operator namespace; Jobs and pods cluster-wide, or only in the chart's `tenantNamespaces` ([Install](install.md#tenant-namespaces)).
 - Metrics on `:8443` behind controller-runtime authentication and authorization.
 
 ### Admission
 
-ValidatingAdmissionPolicy (CEL), no webhooks: spec immutability except `held`, full 40-character commit SHAs, digest-pinned images, single owner per route, tenants cannot create AgentAccounts.
+CEL only, no webhooks. CRD validation covers each object on its own: spec immutability except `held`, full 40-character commit SHAs, digest-pinned images, and AgentAccount names `<owner>-<cli>`. ValidatingAdmissionPolicies in `config/policy` cover what CRD validation cannot see:
+
+| Policy | Refuses |
+|---|---|
+| `account-labels` | An AgentAccount whose owner or CLI label differs from its spec ([ADR 0007](adr/0007-one-login-per-owner-and-cli.md)). |
+| `account-namespace` | An AgentAccount outside the operator namespace. The binding names the namespace (`switchyard-system` in `config/default`). |
+| `task-secrets` | An AgentTask that references a Secret (prompt, workspace credentials or S3 credentials) not listed in the annotation `switchyard.shawnazar.me/allowed-secrets` on its Namespace. With no annotation, no Secret may be referenced ([ADR 0012](adr/0012-task-secret-allowlist.md)). |
+| `job-credentials` | A Job labelled `app.kubernetes.io/managed-by: switchyard` that uses `envFrom`, mounts a Secret (also through a projected volume), or sets a variable that changes the provider or billing (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_PROFILE`, `AWS_BEARER_TOKEN_BEDROCK`, `ANTHROPIC_VERTEX_PROJECT_ID`, `ANTHROPIC_FOUNDRY_*`, `CLAUDE_CODE_USE_*`). |
+
+AgentTasks have no environment field, so a task cannot ask for a variable at all; `job-credentials` catches a controller bug that would add one, not a compromised controller, which could leave the label off. RBAC keeps tenants from creating AgentAccounts. The single-owner rule for routes arrives with routes in v0.2. Checks that need a lookup (the account exists, the namespace and image are allowed) are done by the controller and reported as `Admitted=False`.
 
 ## External schedulers
 

@@ -14,6 +14,7 @@
 # Controller RBAC and admission policy
 /config/rbac/                 @shawnazar
 /config/policy/               @shawnazar
+/internal/admission/          @shawnazar
 
 # Helm chart, including its RBAC and pod templates
 /charts/                      @shawnazar
@@ -23,7 +24,15 @@
 /internal/podsecurity/        @shawnazar
 
 # Entrypoints that handle credentials and quota detection
+/internal/upload/                @shawnazar
+/cmd/uploader/                   @shawnazar
+/internal/quota/                 @shawnazar
+/internal/entrypoint/            @shawnazar
 /cmd/entrypoint/              @shawnazar
+/internal/clone/                @shawnazar
+/cmd/clone/                     @shawnazar
+/internal/runner/              @shawnazar
+/internal/redact/              @shawnazar
 
 # Decisions and security policy
 /docs/adr/                    @shawnazar
